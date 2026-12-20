@@ -18,6 +18,11 @@
       max-width: 540px;
       margin: 0 auto;
     }
+    .header {
+      position: relative;
+      padding: 0 32px;
+      margin-bottom: 18px;
+    }
     h1 {
       font-size: 24px;
       font-weight: 800;
@@ -29,8 +34,20 @@
       color: #475569;
       text-align: center;
       margin-top: 4px;
-      margin-bottom: 18px;
     }
+    .settings-btn {
+      position: absolute;
+      top: 2px;
+      right: 0;
+      background: transparent;
+      border: none;
+      font-size: 19px;
+      color: #64748B;
+      cursor: pointer;
+      padding: 4px;
+      line-height: 1;
+    }
+    .settings-btn:hover { color: #0F172A; }
     .status-box {
       background-color: #E2E8F0;
       padding: 14px;
@@ -82,31 +99,6 @@
       font-weight: 700;
       color: #0F172A;
       margin-bottom: 12px;
-    }
-    .url-row {
-      display: flex;
-      gap: 8px;
-    }
-    .url-input {
-      flex: 1;
-      height: 42px;
-      border: 1px solid #CBD5E1;
-      border-radius: 8px;
-      padding: 0 12px;
-      font-size: 13px;
-      background-color: #F8FAFC;
-      color: #0F172A;
-    }
-    .small-btn {
-      height: 42px;
-      padding: 0 12px;
-      border-radius: 8px;
-      border: none;
-      background-color: #E2E8F0;
-      font-size: 12px;
-      font-weight: 700;
-      color: #334155;
-      cursor: pointer;
     }
     .btn-primary {
       display: block;
@@ -352,12 +344,99 @@
       border-color: #0F172A;
       color: #FFFFFF;
     }
+    .download-btn {
+      display: block;
+      width: 100%;
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid #BFDBFE;
+      background-color: #EFF6FF;
+      color: #1D4ED8;
+      font-weight: 700;
+      font-size: 14px;
+      text-align: center;
+      cursor: pointer;
+    }
+    .download-btn:hover {
+      background-color: #DBEAFE;
+    }
+
+    /* Janela modal discreta para o link do Colab */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 420px;
+      background: #FFFFFF;
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+    }
+    .modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .modal-desc {
+      font-size: 13px;
+      color: #475569;
+      margin-bottom: 12px;
+      line-height: 1.4;
+    }
+    .modal-input {
+      width: 100%;
+      height: 44px;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      padding: 0 12px;
+      font-size: 13px;
+      background-color: #F8FAFC;
+      margin-bottom: 12px;
+    }
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .modal-cancel {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      background: #E2E8F0;
+      color: #334155;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .modal-save {
+      padding: 10px 16px;
+      border-radius: 8px;
+      border: none;
+      background: #2563EB;
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>Leitor de Partituras IA</h1>
-    <p class="subtitle">Digitalize por foto ou PDF e ouça no instrumento</p>
+    <div class="header">
+      <h1>Leitor de Partituras IA</h1>
+      <p class="subtitle">Digitalize por foto ou PDF e ouça no instrumento</p>
+      <button class="settings-btn" title="Configurar servidor" onclick="openServerModal(null)">⚙️</button>
+    </div>
 
     <div class="status-box">
       <div id="statusText" class="status-text">A carregar timbres dos instrumentos...</div>
@@ -368,35 +447,21 @@
     </div>
 
     <div class="card">
-      <div class="section-title">1. Link do Servidor (Google Colab)</div>
-      <div class="url-row">
-        <input
-          type="url"
-          id="serverUrlInput"
-          class="url-input"
-          placeholder="Cole aqui https://....trycloudflare.com"
-          oninput="saveServerUrl()"
-        />
-        <button class="small-btn" onclick="testServerConnection()">Testar</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="section-title">2. Enviar Partitura</div>
+      <div class="section-title">1. Enviar Partitura</div>
       <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none" onchange="handleFileSelect(event)" />
       <input type="file" id="fileInput" accept="application/pdf,.pdf,image/*" style="display:none" onchange="handleFileSelect(event)" />
 
-      <button id="cameraBtn" class="btn-primary" onclick="document.getElementById('cameraInput').click()">
+      <button id="cameraBtn" class="btn-primary" onclick="triggerUpload('cameraInput')">
         Tirar Foto da Partitura
       </button>
-      <button id="fileBtn" class="btn-secondary" onclick="document.getElementById('fileInput').click()">
+      <button id="fileBtn" class="btn-secondary" onclick="triggerUpload('fileInput')">
         Escolher PDF ou Imagem
       </button>
     </div>
 
     <div class="card">
       <div class="inst-header">
-        <div class="section-title">3. Instrumento</div>
+        <div class="section-title">2. Instrumento</div>
         <span id="lockHint" class="lock-hint">Troca liberada</span>
       </div>
       <div class="inst-row">
@@ -407,7 +472,7 @@
     </div>
 
     <div id="playerCard" class="card disabled">
-      <div class="section-title">4. Andamento e Reprodução</div>
+      <div class="section-title">3. Andamento e Reprodução</div>
 
       <div class="sub-box">
         <div class="time-row">
@@ -468,6 +533,28 @@
         <button id="spd-1" class="speed-btn active" onclick="setRate(1.0)">1.0x</button>
         <button id="spd-1.25" class="speed-btn" onclick="setRate(1.25)">1.25x</button>
       </div>
+
+      <button id="downloadMidiBtn" class="download-btn" onclick="downloadMidi()">
+        ⬇ Baixar Arquivo MIDI (.mid)
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal discreto para colar o link do Colab -->
+  <div id="serverModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-title">Conectar ao Google Colab</div>
+      <p class="modal-desc">Cole o endereço <strong>https://....trycloudflare.com</strong> gerado na 3.ª célula do Google Colab:</p>
+      <input
+        type="url"
+        id="modalUrlInput"
+        class="modal-input"
+        placeholder="https://....trycloudflare.com"
+      />
+      <div class="modal-actions">
+        <button class="modal-cancel" onclick="closeServerModal()">Cancelar</button>
+        <button class="modal-save" onclick="confirmServerModal()">Salvar e continuar</button>
+      </div>
     </div>
   </div>
 
@@ -492,6 +579,8 @@
 
     let activeInstrument = 'piano';
     let currentMidi = null;
+    let currentMidiBuffer = null;
+    let currentMidiFilename = 'partitura.mid';
     let allNotes = [];
     let isPlaying = false;
     let isLoadingScan = false;
@@ -505,33 +594,46 @@
     let progressTimer = null;
     let isScrubbing = false;
     let scrubRatio = 0;
-
-    // Restaura link salvo anteriormente no navegador
-    const urlInput = document.getElementById('serverUrlInput');
-    urlInput.value = localStorage.getItem('colab_server_url') || '';
-
-    function saveServerUrl() {
-      localStorage.setItem('colab_server_url', urlInput.value.trim());
-    }
+    let pendingPickerId = null;
 
     function getCleanServerUrl() {
-      return urlInput.value.trim().replace(/\/+$/, '');
+      return (localStorage.getItem('colab_server_url') || '').trim().replace(/\/+$/, '');
     }
 
-    async function testServerConnection() {
-      const cleanUrl = getCleanServerUrl();
-      if (!cleanUrl || !cleanUrl.startsWith('http')) {
-        alert('Cole o link https://....trycloudflare.com no campo 1.');
+    function openServerModal(pickerIdAfterSave) {
+      pendingPickerId = pickerIdAfterSave || null;
+      document.getElementById('modalUrlInput').value = getCleanServerUrl();
+      document.getElementById('serverModal').classList.add('open');
+      setTimeout(() => document.getElementById('modalUrlInput').focus(), 50);
+    }
+
+    function closeServerModal() {
+      pendingPickerId = null;
+      document.getElementById('serverModal').classList.remove('open');
+    }
+
+    function confirmServerModal() {
+      const val = document.getElementById('modalUrlInput').value.trim().replace(/\/+$/, '');
+      if (!val || !val.startsWith('http')) {
+        alert('Cole um link válido começando com https://');
         return;
       }
-      setStatus('A testar ligação com o Google Colab...', true);
-      try {
-        const res = await fetch(`${cleanUrl}/`);
-        if (!res.ok) throw new Error('Servidor indisponível');
-        setStatus('Ligação com o Google Colab confirmada!', false);
-      } catch (e) {
-        setStatus('Não foi possível ligar. Verifique se a 3.ª célula do Colab está ativa.', false);
+      localStorage.setItem('colab_server_url', val);
+      const nextPicker = pendingPickerId;
+      closeServerModal();
+      setStatus('Link do Google Colab salvo. Pronto para ler partituras.', false);
+      if (nextPicker) {
+        document.getElementById(nextPicker).click();
       }
+    }
+
+    function triggerUpload(inputId) {
+      const url = getCleanServerUrl();
+      if (!url || !url.startsWith('http')) {
+        openServerModal(inputId);
+        return;
+      }
+      document.getElementById(inputId).click();
     }
 
     function setStatus(msg, loading) {
@@ -649,7 +751,7 @@
       readyMap[inst] = true;
       updateInstrumentUI();
       if (inst === 'piano' && !currentMidi && !isLoadingScan) {
-        setStatus('Instrumentos prontos. Cole o link do Colab e envie a partitura.', false);
+        setStatus('Instrumentos prontos. Envie a partitura por foto ou PDF.', false);
       }
     }
 
@@ -766,6 +868,7 @@
       clearSchedule();
       currentSongPos = 0;
       const buffer = base64ToArrayBuffer(base64);
+      currentMidiBuffer = buffer;
       currentMidi = new Midi(buffer);
 
       allNotes = [];
@@ -798,6 +901,19 @@
 
       document.getElementById('playerCard').classList.remove('disabled');
       setStatus(`Partitura lida com sucesso (${allNotes.length} notas).`, false);
+    }
+
+    function downloadMidi() {
+      if (!currentMidiBuffer) return;
+      const blob = new Blob([currentMidiBuffer], { type: 'audio/midi' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = currentMidiFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     async function playMidi(startFromPos) {
@@ -924,7 +1040,6 @@
       if (wasPlaying) playMidi(currentSongPos);
     }
 
-    // Eventos da barra de progresso (mouse e toque no celular)
     const seekArea = document.getElementById('seekArea');
     function calcRatioFromEvent(e) {
       const rect = seekArea.getBoundingClientRect();
@@ -958,12 +1073,16 @@
 
       const cleanUrl = getCleanServerUrl();
       if (!cleanUrl || !cleanUrl.startsWith('http')) {
-        alert('Cole o link https://....trycloudflare.com do Google Colab no campo 1 antes de enviar.');
+        openServerModal(null);
         return;
       }
 
+      const rawName = (file.name || 'partitura').replace(/\.[^/.]+$/, '').trim();
+      currentMidiFilename = `${rawName || 'partitura'}.mid`;
+
       clearSchedule();
       currentMidi = null;
+      currentMidiBuffer = null;
       document.getElementById('playerCard').classList.add('disabled');
       setStatus('A preparar o ficheiro...', true);
 
@@ -995,8 +1114,8 @@
 
           loadMidiBase64(data.midi_base64);
         } catch (err) {
-          setStatus('Falha ao ler partitura ou ligar ao servidor.', false);
-          alert(err.message || 'Erro ao comunicar com o Google Colab.');
+          setStatus('Não foi possível ligar ao Google Colab.', false);
+          openServerModal(null);
         }
       };
       reader.onerror = function () {
