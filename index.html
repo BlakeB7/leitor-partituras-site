@@ -222,7 +222,13 @@
     }
     #osmdContainer {
       min-height: 160px;
-      padding: 8px 4px;
+      padding: 10px 6px;
+    }
+    .score-msg {
+      padding: 24px 12px;
+      text-align: center;
+      font-size: 13px;
+      color: #475569;
     }
 
     .inst-header {
@@ -527,7 +533,7 @@
   <div class="container">
     <div class="header">
       <h1>Leitor de Partituras IA</h1>
-      <p class="subtitle">Digitalize por foto ou PDF, clique na partitura para tocar e ouça no instrumento</p>
+      <p class="subtitle">Digitalize por foto ou PDF, clique na partitura para tocar e ouça no instrumento (v2.1)</p>
       <button class="settings-btn" title="Configurar servidor" onclick="openServerModal(null)">⚙️</button>
     </div>
 
@@ -721,6 +727,7 @@
     let isScrubbing = false;
     let scrubRatio = 0;
     let pendingPickerId = null;
+    let scorePointerDown = null;
 
     function getCleanServerUrl() {
       return (localStorage.getItem('colab_server_url') || '').trim().replace(/\/+$/, '');
@@ -821,6 +828,250 @@
       const testBtn = document.getElementById('testAudioBtn');
       testBtn.textContent = `Testar som: ${INSTRUMENT_LABELS[activeInstrument]}`;
       testBtn.disabled = isPlaying || !readyMap[activeInstrument];
+    }
+
+    function classifyTimeSigJS(num, den) {
+      const ratioStr = `${num}/${den}`;
+      let division = '';
+      if (den >= 8 && num > 3 && num % 3 === 0) {
+        const pulses = num / 3;
+        const names = { 2: 'Binário', 3: 'Ternário', 4: 'Quaternário' };
+        division = `${names[pulses] || pulses + ' pulsos'} Composto (subdivisão ternária: ${pulses} pulsos pontuados)`;
+      } else if (num === 2) {
+        division = 'Binário Simples (divisão binária: 2 tempos)';
+      } else if (num === 3) {
+        division = 'Ternário Simples (divisão binária: 3 tempos)';
+      } else if (num === 4) {
+        division = 'Quaternário Simples (divisão binária: 4 tempos)';
+      } else {
+        division = `Compasso Irregular / Assimétrico (${num} subdivisões)`;
+      }
+      return { time_sig: ratioStr, numerator: num, denominator: den, division_label: division };
+    }
+
+    /* Garante mapa de compassos mesmo se o Colab ainda estiver na versão antiga */
+    function buildClientMeasuresFallback(midi) {
+      const dur = Math.max(0.5, midi.duration || 4);
+      const tempos = (midi.header && midi.header.tempos && midi.header.tempos.length > 0)
+        ? [...midi.header.tempos].sort((a, b) => (a.time || 0) - (b.time || 0))
+        : [{ time: 0, bpm: 120 }];
+      const tsList = (midi.header && midi.header.timeSignatures && midi.header.timeSignatures.length > 0)
+        ? [...midi.header.timeSignatures].sort((a, b) => (a.time || 0) - (b.time || 0))
+        : [{ time: 0, timeSignature: [4, 4] }];
+
+      const out = [];
+      const ch = [];
+      let tSec = 0;
+      let mNum = 1;
+      let accWhole = 0;
+      let lastBpm = null;
+      let lastSig = null;
+
+      while (tSec < dur + 0.05 && mNum <= 500) {
+        let curBpm = tempos[0].bpm || 120;
+        for (const tp of tempos) {
+          if ((tp.time || 0) <= tSec + 0.02) curBpm = tp.bpm || 120;
+        }
+        let curTsArr = tsList[0].timeSignature || [4, 4];
+        for (const ts of tsList) {
+          if ((ts.time || 0) <= tSec + 0.02 && ts.timeSignature) curTsArr = ts.timeSignature;
+        }
+        const num = curTsArr[0] || 4;
+        const den = curTsArr[1] || 4;
+        const tsInfo = classifyTimeSigJS(num, den);
+        const mWhole = num / den;
+        const mSec = mWhole * (240 / curBpm);
+
+        if (lastBpm === null || Math.abs(curBpm - lastBpm) >= 0.5) {
+          ch.push({
+            measure_number: mNum,
+            start_sec: tSec,
+            type: 'tempo',
+            label: `Comp. ${mNum}: ♩=${Math.round(curBpm)}`,
+            bpm: curBpm
+          });
+          lastBpm = curBpm;
+        }
+        if (lastSig === null || tsInfo.time_sig !== lastSig) {
+          ch.push({
+            measure_number: mNum,
+            start_sec: tSec,
+            type: 'meter',
+            label: `Comp. ${mNum}: ${tsInfo.time_sig}`,
+            detail: tsInfo.division_label
+          });
+          lastSig = tsInfo.time_sig;
+        }
+
+        out.push({
+          measure_number: mNum,
+          start_sec: tSec,
+          end_sec: tSec + mSec,
+          start_whole: accWhole,
+          end_whole: accWhole + mWhole,
+          bpm: curBpm,
+          tempo_text: '',
+          time_sig: tsInfo.time_sig,
+          numerator: num,
+          denominator: den,
+          division_label: tsInfo.division_label
+        });
+
+        tSec += mSec;
+        accWhole += mWhole;
+        mNum++;
+      }
+      return { measures: out, changes: ch };
+    }
+
+    /* Gera MusicXML limpo a partir das notas MIDI caso o XML bruto falhe */
+    function buildGuaranteedMusicXml(notes, measures) {
+      const DIV = 480; // 1 semínima = 480 ticks (1 semibreve = 1920 ticks)
+      const STEP_TABLE = [
+        { step: 'C', alter: 0 }, { step: 'C', alter: 1 },
+        { step: 'D', alter: 0 }, { step: 'D', alter: 1 },
+        { step: 'E', alter: 0 }, { step: 'F', alter: 0 },
+        { step: 'F', alter: 1 }, { step: 'G', alter: 0 },
+        { step: 'G', alter: 1 }, { step: 'A', alter: 0 },
+        { step: 'A', alter: 1 }, { step: 'B', alter: 0 }
+      ];
+
+      function decomposeTicks(totalTicks) {
+        const TABLE = [
+          { t: 1920, type: 'whole', dot: false },
+          { t: 1440, type: 'half', dot: true },
+          { t: 960, type: 'half', dot: false },
+          { t: 720, type: 'quarter', dot: true },
+          { t: 480, type: 'quarter', dot: false },
+          { t: 360, type: 'eighth', dot: true },
+          { t: 240, type: 'eighth', dot: false },
+          { t: 120, type: '16th', dot: false }
+        ];
+        const parts = [];
+        let rem = Math.max(120, Math.round(totalTicks / 120) * 120);
+        while (rem >= 120) {
+          const item = TABLE.find(x => x.t <= rem) || TABLE[TABLE.length - 1];
+          parts.push(item);
+          rem -= item.t;
+        }
+        return parts;
+      }
+
+      const avgMidi = notes.length > 0
+        ? notes.reduce((s, n) => s + (n.midi || 60), 0) / notes.length
+        : 64;
+      const useBass = avgMidi < 56;
+
+      let prevSig = '';
+      let prevBpm = -1;
+      let xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list>
+    <score-part id="P1"><part-name>Partitura</part-name></score-part>
+  </part-list>
+  <part id="P1">`;
+
+      measures.forEach((m, idx) => {
+        const num = m.numerator || parseInt(String(m.time_sig || '4/4').split('/')[0], 10) || 4;
+        const den = m.denominator || parseInt(String(m.time_sig || '4/4').split('/')[1], 10) || 4;
+        const mTicks = Math.max(120, Math.round((num / den) * 1920));
+        const sigKey = `${num}/${den}`;
+
+        xml += `\n    <measure number="${idx + 1}">`;
+        if (idx === 0 || sigKey !== prevSig) {
+          xml += `\n      <attributes>`;
+          if (idx === 0) xml += `<divisions>${DIV}</divisions>`;
+          xml += `<time><beats>${num}</beats><beat-type>${den}</beat-type></time>`;
+          if (idx === 0) {
+            xml += useBass
+              ? `<clef><sign>F</sign><line>4</line></clef>`
+              : `<clef><sign>G</sign><line>2</line></clef>`;
+          }
+          xml += `</attributes>`;
+          prevSig = sigKey;
+        }
+
+        const bpmRounded = Math.round(m.bpm || 120);
+        if (idx === 0 || Math.abs(bpmRounded - prevBpm) >= 1) {
+          xml += `\n      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpmRounded}</per-minute></metronome></direction-type><sound tempo="${bpmRounded}"/></direction>`;
+          prevBpm = bpmRounded;
+        }
+
+        const mDurSec = Math.max(0.05, m.end_sec - m.start_sec);
+        const mNotes = notes
+          .filter(n => n.time >= m.start_sec - 0.025 && n.time < m.end_sec - 0.025)
+          .sort((a, b) => a.time - b.time);
+
+        let cursorTick = 0;
+        let i = 0;
+        while (i < mNotes.length && cursorTick < mTicks) {
+          const n0 = mNotes[i];
+          let startTick = Math.round(((n0.time - m.start_sec) / mDurSec) * mTicks);
+          startTick = Math.min(mTicks - 120, Math.max(cursorTick, Math.round(startTick / 120) * 120));
+
+          if (startTick > cursorTick) {
+            for (const rPart of decomposeTicks(startTick - cursorTick)) {
+              xml += `\n      <note><rest/><duration>${rPart.t}</duration><type>${rPart.type}</type>${rPart.dot ? '<dot/>' : ''}</note>`;
+            }
+            cursorTick = startTick;
+          }
+
+          const chordGroup = [n0];
+          while (i + 1 < mNotes.length && Math.abs(mNotes[i + 1].time - n0.time) < 0.035) {
+            chordGroup.push(mNotes[++i]);
+          }
+
+          let durTick = Math.round((n0.duration / mDurSec) * mTicks);
+          durTick = Math.min(mTicks - cursorTick, Math.max(120, Math.round(durTick / 120) * 120));
+          const durParts = decomposeTicks(durTick);
+
+          durParts.forEach((dPart, pIdx) => {
+            chordGroup.forEach((cn, cIdx) => {
+              const midiVal = Math.max(21, Math.min(108, Math.round(cn.midi || 60)));
+              const info = STEP_TABLE[midiVal % 12];
+              const octave = Math.floor(midiVal / 12) - 1;
+              xml += `\n      <note>`;
+              if (cIdx > 0) xml += `<chord/>`;
+              xml += `<pitch><step>${info.step}</step>${info.alter ? `<alter>${info.alter}</alter>` : ''}<octave>${octave}</octave></pitch>`;
+              xml += `<duration>${dPart.t}</duration><type>${dPart.type}</type>${dPart.dot ? '<dot/>' : ''}`;
+              if (pIdx > 0) xml += `<tie type="stop"/>`;
+              if (pIdx < durParts.length - 1) xml += `<tie type="start"/>`;
+              xml += `</note>`;
+            });
+          });
+
+          cursorTick += durTick;
+          i++;
+        }
+
+        if (cursorTick < mTicks) {
+          for (const rPart of decomposeTicks(mTicks - cursorTick)) {
+            xml += `\n      <note><rest/><duration>${rPart.t}</duration><type>${rPart.type}</type>${rPart.dot ? '<dot/>' : ''}</note>`;
+          }
+        }
+
+        xml += `\n    </measure>`;
+      });
+
+      xml += `\n  </part>\n</score-partwise>`;
+      return xml;
+    }
+
+    function ensureOsmdLoaded() {
+      return new Promise((resolve, reject) => {
+        if (window.opensheetmusicdisplay) {
+          resolve(window.opensheetmusicdisplay);
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/opensheetmusicdisplay@1.8.8/build/opensheetmusicdisplay.min.js';
+        script.onload = () => {
+          if (window.opensheetmusicdisplay) resolve(window.opensheetmusicdisplay);
+          else reject(new Error('Biblioteca OSMD indisponível.'));
+        };
+        script.onerror = () => reject(new Error('Falha ao carregar biblioteca de partitura.'));
+        document.head.appendChild(script);
+      });
     }
 
     function findActiveMeasureInfo(songPos) {
@@ -974,43 +1225,57 @@
 
     async function renderInteractiveScore(musicxmlBase64) {
       const scoreCard = document.getElementById('scoreCard');
-      if (!musicxmlBase64 || typeof opensheetmusicdisplay === 'undefined') {
-        scoreCard.classList.remove('visible');
-        return;
-      }
+      const container = document.getElementById('osmdContainer');
+      scoreCard.classList.add('visible');
+      container.innerHTML = '<div class="score-msg">Desenhando partitura interativa...</div>';
+      renderChangesPills();
 
       try {
-        const xmlText = decodeBase64Utf8(musicxmlBase64);
-        scoreCard.classList.add('visible');
+        const osmdLib = await ensureOsmdLoaded();
+        container.innerHTML = '';
 
-        if (!osmd) {
-          osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay('osmdContainer', {
-            autoResize: true,
-            backend: 'svg',
-            drawTitle: false,
-            drawSubtitle: false,
-            drawComposer: false,
-            drawCredits: false,
-            followCursor: false,
-            cursorsOptions: [{
-              type: 0,
-              color: '#2563EB',
-              alpha: 0.35,
-              follow: false
-            }]
-          });
-        }
+        osmd = new osmdLib.OpenSheetMusicDisplay('osmdContainer', {
+          autoResize: true,
+          backend: 'svg',
+          drawTitle: false,
+          drawSubtitle: false,
+          drawComposer: false,
+          drawCredits: false,
+          followCursor: false,
+          cursorsOptions: [{
+            type: 0,
+            color: '#2563EB',
+            alpha: 0.35,
+            follow: false
+          }]
+        });
 
         osmd.Zoom = currentZoom;
         document.getElementById('zoomLabel').textContent = `${Math.round(currentZoom * 100)}%`;
-        await osmd.load(xmlText);
-        await osmd.render();
+
+        let rendered = false;
+        if (musicxmlBase64) {
+          try {
+            const rawXml = decodeBase64Utf8(musicxmlBase64).replace(/<!DOCTYPE[^>]*>/gi, '');
+            await osmd.load(rawXml);
+            await osmd.render();
+            rendered = true;
+          } catch (primaryErr) {
+            console.warn('Usando gerador visual alternativo:', primaryErr);
+          }
+        }
+
+        if (!rendered) {
+          const fallbackXml = buildGuaranteedMusicXml(allNotes, measuresMap);
+          await osmd.load(fallbackXml);
+          await osmd.render();
+        }
+
         buildOsmdCursorSteps();
-        renderChangesPills();
         syncVisualScoreCursor(currentSongPos);
       } catch (e) {
-        console.warn('Erro ao renderizar partitura visual:', e);
-        scoreCard.classList.remove('visible');
+        console.error('Erro ao desenhar partitura:', e);
+        container.innerHTML = `<div class="score-msg">Não foi possível desenhar a partitura visual (${e.message || 'erro'}). Use os atalhos de compasso acima ou a barra de progresso abaixo.</div>`;
       }
     }
 
@@ -1025,7 +1290,18 @@
     }
 
     /* Clique/toque direto em qualquer nota ou compasso da partitura */
-    document.getElementById('osmdContainer').addEventListener('click', function (e) {
+    const osmdContainerEl = document.getElementById('osmdContainer');
+    osmdContainerEl.addEventListener('pointerdown', function (e) {
+      scorePointerDown = { x: e.clientX, y: e.clientY };
+    });
+
+    osmdContainerEl.addEventListener('pointerup', function (e) {
+      if (scorePointerDown) {
+        const moved = Math.hypot(e.clientX - scorePointerDown.x, e.clientY - scorePointerDown.y);
+        scorePointerDown = null;
+        if (moved > 12) return; // Ignora arrasto de rolagem
+      }
+
       if (!osmd || !osmd.GraphicSheet || !measuresMap || measuresMap.length === 0) return;
       const svgs = Array.from(document.querySelectorAll('#osmdContainer svg'));
       if (svgs.length === 0) return;
@@ -1036,9 +1312,11 @@
       }) || svgs[0];
 
       const rect = targetSvg.getBoundingClientRect();
-      const svgAttrWidth = parseFloat(targetSvg.getAttribute('width')) || rect.width;
-      const scaleRatio = rect.width > 0 ? (svgAttrWidth / rect.width) : 1;
-      const unitsPerPx = scaleRatio / (10 * (osmd.Zoom || 1));
+      const viewBoxW = (targetSvg.viewBox && targetSvg.viewBox.baseVal && targetSvg.viewBox.baseVal.width > 0)
+        ? targetSvg.viewBox.baseVal.width
+        : (parseFloat(targetSvg.getAttribute('width')) || rect.width);
+      const cssToSvgRatio = rect.width > 0 ? (viewBoxW / rect.width) : 1;
+      const unitsPerPx = cssToSvgRatio / (10 * (osmd.Zoom || 1));
 
       const clickX = (e.clientX - rect.left) * unitsPerPx;
       const clickY = (e.clientY - rect.top) * unitsPerPx;
@@ -1073,7 +1351,6 @@
 
       if (bestMeasureIdx < 0 || !bestStave) return;
 
-      // Tenta localizar a nota/entrada exata mais próxima no eixo X dentro do compasso
       let fracInMeasure = 0;
       const staffEntries = bestStave.staffEntries || [];
       const mDurWhole = bestStave.parentSourceMeasure && bestStave.parentSourceMeasure.Duration
@@ -1262,14 +1539,13 @@
       const buffer = base64ToArrayBuffer(data.midi_base64);
       currentMidiBuffer = buffer;
       currentMidi = new Midi(buffer);
-      measuresMap = data.measures_map || [];
-      detectedChanges = data.changes || [];
 
       allNotes = [];
       currentMidi.tracks.forEach(t => {
         t.notes.forEach(n => {
           allNotes.push({
             name: n.name,
+            midi: n.midi,
             time: n.time,
             duration: n.duration,
             velocity: n.velocity
@@ -1277,6 +1553,15 @@
         });
       });
       allNotes.sort((a, b) => a.time - b.time);
+
+      if (data.measures_map && data.measures_map.length > 0) {
+        measuresMap = data.measures_map;
+        detectedChanges = data.changes || [];
+      } else {
+        const fb = buildClientMeasuresFallback(currentMidi);
+        measuresMap = fb.measures;
+        detectedChanges = fb.changes;
+      }
 
       if (currentMidi.header && currentMidi.header.tempos && currentMidi.header.tempos.length > 0) {
         baseBpm = Math.round(currentMidi.header.tempos[0].bpm) || 120;
@@ -1293,10 +1578,10 @@
       renderPresets();
       updateProgressUI();
 
-      await renderInteractiveScore(data.musicxml_base64);
-
       document.getElementById('playerCard').classList.remove('disabled');
       setStatus(`Partitura lida com sucesso (${allNotes.length} notas).`, false);
+
+      await renderInteractiveScore(data.musicxml_base64);
     }
 
     function downloadMidi() {
